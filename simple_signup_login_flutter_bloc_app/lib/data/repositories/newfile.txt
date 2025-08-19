@@ -1,0 +1,437 @@
+
+
+# 1. Complete Domain Layer - Add Logout Use Case
+# lib/domain/usecases/logout_user.dart
+import 'package:simple_signup_login_flutter_bloc_app/domain/repositories/auth_repository.dart';
+
+class LogoutUser {
+  final AuthRepository authRepository;
+
+  LogoutUser({required this.authRepository});
+
+  Future<void> logout() {
+    return authRepository.logout();
+  }
+}
+
+# 2. Data Layer - Auth0 Data Source
+# lib/data/datasources/auth0_data_source.dart
+import 'package:auth0_flutter/auth0_flutter.dart';
+import 'package:simple_signup_login_flutter_bloc_app/domain/entities/user.dart';
+
+abstract class Auth0DataSource {
+  Future<User> login(String email, String password);
+  Future<User> signup(String email, String password);
+  Future<void> logout();
+}
+
+class Auth0DataSourceImpl implements Auth0DataSource {
+  final Auth0 auth0;
+
+  Auth0DataSourceImpl({required this.auth0});
+
+  @override
+  Future<User> login(String email, String password) async {
+    try {
+      final credentials = await auth0.webAuthentication(scheme: 'demo').login(
+        parameters: {
+          'username': email,
+          'password': password,
+        },
+      );
+      
+      // Extract user info from credentials
+      final userProfile = credentials.user;
+      return User(
+        email: userProfile.email ?? email,
+        password: '', // Don't store password
+      );
+    } catch (e) {
+      throw Exception('Login failed: ${e.toString()}');
+    }
+  }
+
+  @override
+  Future<User> signup(String email, String password) async {
+    try {
+      final credentials = await auth0.webAuthentication(scheme: 'demo').login(
+        parameters: {
+          'username': email,
+          'password': password,
+          'screen_hint': 'signup',
+        },
+      );
+      
+      final userProfile = credentials.user;
+      return User(
+        email: userProfile.email ?? email,
+        password: '', // Don't store password
+      );
+    } catch (e) {
+      throw Exception('Signup failed: ${e.toString()}');
+    }
+  }
+
+  @override
+  Future<void> logout() async {
+    try {
+      await auth0.webAuthentication(scheme: 'demo').logout();
+    } catch (e) {
+      throw Exception('Logout failed: ${e.toString()}');
+    }
+  }
+}
+
+# 3. Data Layer - Repository Implementation
+# lib/data/repositories/auth_repository_impl.dart
+import 'package:simple_signup_login_flutter_bloc_app/domain/entities/user.dart';
+import 'package:simple_signup_login_flutter_bloc_app/domain/repositories/auth_repository.dart';
+import 'package:simple_signup_login_flutter_bloc_app/data/datasources/auth0_data_source.dart';
+
+class AuthRepositoryImpl implements AuthRepository {
+  final Auth0DataSource auth0DataSource;
+
+  AuthRepositoryImpl({required this.auth0DataSource});
+
+  @override
+  Future<User> login(String email, String password) {
+    return auth0DataSource.login(email, password);
+  }
+
+  @override
+  Future<User> signup(String email, String password) {
+    return auth0DataSource.signup(email, password);
+  }
+
+  @override
+  Future<void> logout() {
+    return auth0DataSource.logout();
+  }
+}
+
+# 4. Presentation Layer - Auth Events
+# lib/presentation/bloc/auth_event.dart
+import 'package:equatable/equatable.dart';
+
+abstract class AuthEvent extends Equatable {
+  const AuthEvent();
+
+  @override
+  List<Object> get props => [];
+}
+
+class LoginRequested extends AuthEvent {
+  final String email;
+  final String password;
+
+  const LoginRequested({required this.email, required this.password});
+
+  @override
+  List<Object> get props => [email, password];
+}
+
+class SignupRequested extends AuthEvent {
+  final String email;
+  final String password;
+
+  const SignupRequested({required this.email, required this.password});
+
+  @override
+  List<Object> get props => [email, password];
+}
+
+class LogoutRequested extends AuthEvent {}
+
+# 5. Presentation Layer - Auth States
+# lib/presentation/bloc/auth_state.dart
+import 'package:equatable/equatable.dart';
+import 'package:simple_signup_login_flutter_bloc_app/domain/entities/user.dart';
+
+abstract class AuthState extends Equatable {
+  const AuthState();
+
+  @override
+  List<Object?> get props => [];
+}
+
+class AuthInitial extends AuthState {}
+
+class AuthLoading extends AuthState {}
+
+class AuthSuccess extends AuthState {
+  final User user;
+
+  const AuthSuccess({required this.user});
+
+  @override
+  List<Object> get props => [user];
+}
+
+class AuthFailure extends AuthState {
+  final String message;
+
+  const AuthFailure({required this.message});
+
+  @override
+  List<Object> get props => [message];
+}
+
+class AuthLoggedOut extends AuthState {}
+
+# 6. Presentation Layer - Auth Bloc
+# lib/presentation/bloc/auth_bloc.dart
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:simple_signup_login_flutter_bloc_app/domain/usecases/login_user.dart';
+import 'package:simple_signup_login_flutter_bloc_app/domain/usecases/signup_user.dart';
+import 'package:simple_signup_login_flutter_bloc_app/domain/usecases/logout_user.dart';
+import 'package:simple_signup_login_flutter_bloc_app/presentation/bloc/auth_event.dart';
+import 'package:simple_signup_login_flutter_bloc_app/presentation/bloc/auth_state.dart';
+
+class AuthBloc extends Bloc<AuthEvent, AuthState> {
+  final LoginUser loginUser;
+  final SignupUser signupUser;
+  final LogoutUser logoutUser;
+
+  AuthBloc({
+    required this.loginUser,
+    required this.signupUser,
+    required this.logoutUser,
+  }) : super(AuthInitial()) {
+    on<LoginRequested>(_onLoginRequested);
+    on<SignupRequested>(_onSignupRequested);
+    on<LogoutRequested>(_onLogoutRequested);
+  }
+
+  Future<void> _onLoginRequested(
+    LoginRequested event,
+    Emitter<AuthState> emit,
+  ) async {
+    emit(AuthLoading());
+    try {
+      final user = await loginUser.login(event.email, event.password);
+      emit(AuthSuccess(user: user));
+    } catch (e) {
+      emit(AuthFailure(message: e.toString()));
+    }
+  }
+
+  Future<void> _onSignupRequested(
+    SignupRequested event,
+    Emitter<AuthState> emit,
+  ) async {
+    emit(AuthLoading());
+    try {
+      final user = await signupUser.signup(event.email, event.password);
+      emit(AuthSuccess(user: user));
+    } catch (e) {
+      emit(AuthFailure(message: e.toString()));
+    }
+  }
+
+  Future<void> _onLogoutRequested(
+    LogoutRequested event,
+    Emitter<AuthState> emit,
+  ) async {
+    emit(AuthLoading());
+    try {
+      await logoutUser.logout();
+      emit(AuthLoggedOut());
+    } catch (e) {
+      emit(AuthFailure(message: e.toString()));
+    }
+  }
+}
+
+# 7. Dependency Injection Setup
+# lib/injection_container.dart
+import 'package:get_it/get_it.dart';
+import 'package:auth0_flutter/auth0_flutter.dart';
+import 'package:simple_signup_login_flutter_bloc_app/data/datasources/auth0_data_source.dart';
+import 'package:simple_signup_login_flutter_bloc_app/data/repositories/auth_repository_impl.dart';
+import 'package:simple_signup_login_flutter_bloc_app/domain/repositories/auth_repository.dart';
+import 'package:simple_signup_login_flutter_bloc_app/domain/usecases/login_user.dart';
+import 'package:simple_signup_login_flutter_bloc_app/domain/usecases/signup_user.dart';
+import 'package:simple_signup_login_flutter_bloc_app/domain/usecases/logout_user.dart';
+import 'package:simple_signup_login_flutter_bloc_app/presentation/bloc/auth_bloc.dart';
+
+final sl = GetIt.instance;
+
+Future<void> init() async {
+  // External
+  sl.registerLazySingleton<Auth0>(() => Auth0(
+    'YOUR_AUTH0_DOMAIN', // Replace with your Auth0 domain
+    'YOUR_AUTH0_CLIENT_ID', // Replace with your Auth0 client ID
+  ));
+
+  // Data sources
+  sl.registerLazySingleton<Auth0DataSource>(
+    () => Auth0DataSourceImpl(auth0: sl()),
+  );
+
+  // Repository
+  sl.registerLazySingleton<AuthRepository>(
+    () => AuthRepositoryImpl(auth0DataSource: sl()),
+  );
+
+  // Use cases
+  sl.registerLazySingleton(() => LoginUser(authRepository: sl()));
+  sl.registerLazySingleton(() => SignupUser(authRepository: sl()));
+  sl.registerLazySingleton(() => LogoutUser(authRepository: sl()));
+
+  // Bloc
+  sl.registerFactory(() => AuthBloc(
+    loginUser: sl(),
+    signupUser: sl(),
+    logoutUser: sl(),
+  ));
+}
+
+# 8. Login Screen Example
+# lib/presentation/pages/login_page.dart
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:simple_signup_login_flutter_bloc_app/presentation/bloc/auth_bloc.dart';
+import 'package:simple_signup_login_flutter_bloc_app/presentation/bloc/auth_event.dart';
+import 'package:simple_signup_login_flutter_bloc_app/presentation/bloc/auth_state.dart';
+import 'package:simple_signup_login_flutter_bloc_app/injection_container.dart' as di;
+
+class LoginPage extends StatefulWidget {
+  @override
+  _LoginPageState createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> {
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text('Login')),
+      body: BlocProvider(
+        create: (_) => di.sl<AuthBloc>(),
+        child: BlocConsumer<AuthBloc, AuthState>(
+          listener: (context, state) {
+            if (state is AuthSuccess) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Login successful!')),
+              );
+              // Navigate to home screen
+            } else if (state is AuthFailure) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(state.message)),
+              );
+            }
+          },
+          builder: (context, state) {
+            return Padding(
+              padding: EdgeInsets.all(16.0),
+              child: Column(
+                children: [
+                  TextField(
+                    controller: _emailController,
+                    decoration: InputDecoration(labelText: 'Email'),
+                  ),
+                  TextField(
+                    controller: _passwordController,
+                    decoration: InputDecoration(labelText: 'Password'),
+                    obscureText: true,
+                  ),
+                  SizedBox(height: 20),
+                  if (state is AuthLoading)
+                    CircularProgressIndicator()
+                  else
+                    ElevatedButton(
+                      onPressed: () {
+                        context.read<AuthBloc>().add(
+                          LoginRequested(
+                            email: _emailController.text,
+                            password: _passwordController.text,
+                          ),
+                        );
+                      },
+                      child: Text('Login'),
+                    ),
+                  TextButton(
+                    onPressed: () {
+                      context.read<AuthBloc>().add(
+                        SignupRequested(
+                          email: _emailController.text,
+                          password: _passwordController.text,
+                        ),
+                      );
+                    },
+                    child: Text('Sign Up'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+}
+
+# 9. Main App Setup
+# lib/main.dart
+import 'package:flutter/material.dart';
+import 'package:simple_signup_login_flutter_bloc_app/presentation/pages/login_page.dart';
+import 'package:simple_signup_login_flutter_bloc_app/injection_container.dart' as di;
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await di.init();
+  runApp(MyApp());
+}
+
+class MyApp extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Auth0 Flutter Demo',
+      theme: ThemeData(
+        primarySwatch: Colors.blue,
+      ),
+      home: LoginPage(),
+    );
+  }
+}
+
+# 10. Auth0 Configuration
+# android/app/src/main/AndroidManifest.xml
+# Add this inside the <application> tag:
+
+<activity
+    android:name="com.auth0.android.provider.WebAuthActivity"
+    android:exported="true"
+    android:launchMode="singleTask">
+    <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="demo" />
+    </intent-filter>
+</activity>
+
+# ios/Runner/Info.plist
+# Add this inside the <dict> tag:
+
+<key>CFBundleURLTypes</key>
+<array>
+    <dict>
+        <key>CFBundleURLName</key>
+        <string>auth0</string>
+        <key>CFBundleURLSchemes</key>
+        <array>
+            <string>demo</string>
+        </array>
+    </dict>
+</array>
